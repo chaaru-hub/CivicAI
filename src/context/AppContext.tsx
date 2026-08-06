@@ -83,11 +83,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return 'admin_dashboard';
         }
         return 'citizen_dashboard';
-      } catch (e) {}
+      } catch (e) { }
     }
     return 'landing';
   });
-  
+
   // Persistent session from localStorage
   const [user, setUser] = useState<User>(() => {
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
@@ -119,7 +119,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [targetViewAfterAuth, setTargetViewAfterAuth] = useState<string>('citizen_dashboard');
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
-  
+
   const [issues, setIssues] = useState<CivicIssue[]>(() => {
     const stored = localStorage.getItem('civicai_issues');
     if (stored) {
@@ -142,7 +142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (saved) {
       try {
         return JSON.parse(saved);
-      } catch (e) {}
+      } catch (e) { }
     }
     return MOCK_OFFICERS;
   });
@@ -251,7 +251,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (Array.isArray(parsed)) {
             setIssues(parsed);
           }
-        } catch (err) {}
+        } catch (err) { }
       }
     };
 
@@ -489,7 +489,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (accountsStr) {
       try {
         accounts = JSON.parse(accountsStr);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     if (accounts[emailLower]) {

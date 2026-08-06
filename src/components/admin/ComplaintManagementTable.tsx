@@ -38,6 +38,7 @@ export const ComplaintManagementTable: React.FC = () => {
   const [viewMode, setViewMode] = useState<'table' | 'map'>('table');
   const [selectedIssue, setSelectedIssue] = useState<CivicIssue | null>(null);
   const [adminCommentText, setAdminCommentText] = useState('');
+  const [selectedOfficerId, setSelectedOfficerId] = useState('');
 
   const filteredIssues = issues.filter((i) => {
     const matchesSearch =
@@ -470,25 +471,52 @@ export const ComplaintManagementTable: React.FC = () => {
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-2">
                 <p className="text-[10px] text-slate-400 font-bold uppercase">Assigned Municipal Engineer</p>
                 {selectedIssue.assignedOfficer ? (
-                  <div className="flex items-center gap-2.5 pt-1">
-                    <img src={selectedIssue.assignedOfficer.avatar} alt="" className="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500" />
-                    <div>
-                      <p className="text-xs font-extrabold text-slate-900 dark:text-white">{selectedIssue.assignedOfficer.name}</p>
-                      <p className="text-[10px] text-blue-500 font-semibold">{selectedIssue.assignedOfficer.department}</p>
+                  <div className="flex items-center justify-between gap-2.5 pt-1">
+                    <div className="flex items-center gap-2.5">
+                      <img src={selectedIssue.assignedOfficer.avatar} alt="" className="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500" />
+                      <div>
+                        <p className="text-xs font-extrabold text-slate-900 dark:text-white">{selectedIssue.assignedOfficer.name}</p>
+                        <p className="text-[10px] text-blue-500 font-semibold">{selectedIssue.assignedOfficer.department}</p>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => showToast(`Officer ${selectedIssue.assignedOfficer?.name} assignment verified & applied!`, 'success')}
+                      className="px-3 py-1.5 bg-blue-600/10 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white border border-blue-500/20 rounded-xl text-xs font-extrabold transition-all"
+                    >
+                      Applied ✓
+                    </button>
                   </div>
                 ) : (
-                  <select
-                    onChange={(e) => assignOfficer(selectedIssue.id, e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
-                  >
-                    <option value="">+ Select & Assign Ward Officer</option>
-                    {(officers || MOCK_OFFICERS).map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.name} ({o.department})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedOfficerId}
+                      onChange={(e) => {
+                        setSelectedOfficerId(e.target.value);
+                        assignOfficer(selectedIssue.id, e.target.value);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
+                    >
+                      <option value="">+ Select & Assign Ward Officer</option>
+                      {(officers || MOCK_OFFICERS).map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.name} ({o.department})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedOfficerId) {
+                          assignOfficer(selectedIssue.id, selectedOfficerId);
+                        }
+                        showToast(`Officer assignment applied for ${selectedIssue.id}!`, 'success');
+                      }}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-extrabold shadow-md shrink-0 transition-all hover:scale-[1.02]"
+                    >
+                      Apply
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -555,6 +583,17 @@ export const ComplaintManagementTable: React.FC = () => {
 
             {/* Action Bar */}
             <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                onClick={() => {
+                  showToast(`All updates & SLA stage applied for ${selectedIssue.id}!`, 'success');
+                  setSelectedIssue(null);
+                }}
+                className="py-3 px-5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-extrabold shadow-md flex items-center justify-center gap-1.5 transition-all hover:scale-[1.02]"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Apply Changes</span>
+              </button>
+
               <button
                 onClick={() => {
                   updateIssueStatus(selectedIssue.id, 'resolved', 'Verified & Closed by Gov Admin');

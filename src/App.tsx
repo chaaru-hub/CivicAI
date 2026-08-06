@@ -26,7 +26,7 @@ import { AISettings } from './components/admin/AISettings';
 import { GISMap } from './components/common/GISMap';
 
 const MainContent: React.FC = () => {
-  const { portalView } = useApp();
+  const { portalView, setPortalView } = useApp();
 
   if (portalView === 'landing') {
     return <LandingPage />;

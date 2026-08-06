@@ -200,6 +200,6 @@ export interface NotificationItem {
   message: string;
   timestamp: string;
   read: boolean;
-  type: 'status_update' | 'officer_comment' | 'emergency' | 'reward';
+  type: 'status_update' | 'officer_comment' | 'emergency' | 'reward' | 'announcement';
   issueId?: string;
 }

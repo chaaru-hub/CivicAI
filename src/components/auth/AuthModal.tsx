@@ -67,7 +67,7 @@ const PalaceLineArtSVG = () => (
 );
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
-  const { loginWithEmailPassword, registerUserWithEmailPassword } = useApp();
+  const { loginWithEmailPassword, registerUserWithEmailPassword, showToast } = useApp();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [role, setRole] = useState<UserRole>('citizen');

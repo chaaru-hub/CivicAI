@@ -284,6 +284,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Pre-configured Admin Emails list
     const ADMIN_EMAILS = [
+      'officer.chennai@civicai.gov.in',
       'admin.chief@civicai.gov.in',
       'commissioner.office@civicai.gov.in',
       'admin1@civicai.gov',
@@ -301,7 +302,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // Seed pre-configured admin accounts with standard password
+    // Seed pre-configured government admin accounts with password Sai@2002
+    if (!accounts['officer.chennai@civicai.gov.in']) {
+      accounts['officer.chennai@civicai.gov.in'] = {
+        user: {
+          id: 'off_chennai_001',
+          name: 'Eng. Ramesh Kumar (GCC)',
+          email: 'officer.chennai@civicai.gov.in',
+          role: 'admin',
+          avatar: DEFAULT_AVATAR_ADMIN,
+          department: 'Municipal Administration Command',
+          employeeId: 'GCC-2026-881',
+          designation: 'Executive Engineer & Zone Director',
+          trustScore: 99,
+          badge: 'Chief Administrator',
+          reportsSubmitted: 50,
+          reportsResolved: 50,
+          rewardPoints: 5000
+        },
+        password: 'Sai@2002'
+      };
+    }
+
     if (!accounts['admin.chief@civicai.gov.in']) {
       accounts['admin.chief@civicai.gov.in'] = {
         user: {
@@ -319,7 +341,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           reportsResolved: 50,
           rewardPoints: 5000
         },
-        password: 'password123'
+        password: 'Sai@2002'
       };
     }
 
@@ -340,7 +362,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           reportsResolved: 45,
           rewardPoints: 5000
         },
-        password: 'password123'
+        password: 'Sai@2002'
       };
     }
 
@@ -363,7 +385,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('civicai_user_session', JSON.stringify(loggedUser));
       setIsAuthModalOpen(false);
 
-      if (loggedUser.role === 'admin' || ADMIN_EMAILS.includes(emailLower)) {
+      const isGovEmail =
+        loggedUser.role === 'admin' ||
+        ADMIN_EMAILS.includes(emailLower) ||
+        emailLower.endsWith('.gov.in') ||
+        emailLower.includes('.gov') ||
+        emailLower.includes('admin') ||
+        emailLower.includes('official') ||
+        emailLower.includes('commissioner') ||
+        emailLower.includes('director') ||
+        emailLower.includes('chief') ||
+        emailLower.includes('officer') ||
+        emailLower.includes('govt');
+
+      if (isGovEmail) {
+        loggedUser.role = 'admin';
+        setUser(loggedUser);
         setPortalView('admin_dashboard');
         showToast(`Welcome Administrator ${loggedUser.name}! Accessing Command Center...`, 'success');
       } else {

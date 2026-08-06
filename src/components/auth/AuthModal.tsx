@@ -238,7 +238,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   {mode === 'login'
                     ? 'Login to your account to continue'
-                    : 'Register as a Resident or Government Official'}
+                    : 'Register for a new resident account'}
                 </p>
               </div>
 
@@ -252,36 +252,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                   </div>
                 )}
 
-                {/* Role Toggle on Register Mode */}
-                {mode === 'register' && (
-                  <div className="space-y-1">
-                    <label className="block text-xs font-extrabold text-slate-800 dark:text-slate-200">Select Role</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setRole('citizen')}
-                        className={`py-2 px-3 rounded-xl border text-xs font-extrabold transition-all ${
-                          role === 'citizen'
-                            ? 'bg-[#091e3a] text-white border-[#091e3a] shadow-sm'
-                            : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600'
-                        }`}
-                      >
-                        👤 Resident
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRole('admin')}
-                        className={`py-2 px-3 rounded-xl border text-xs font-extrabold transition-all ${
-                          role === 'admin'
-                            ? 'bg-[#091e3a] text-white border-[#091e3a] shadow-sm'
-                            : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600'
-                        }`}
-                      >
-                        🏛️ Government Official
-                      </button>
-                    </div>
-                  </div>
-                )}
+
 
                 {/* Full Name on Register Mode */}
                 {mode === 'register' && (
@@ -344,24 +315,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                   </div>
                 </div>
 
-                {/* Ward or Department dropdown (on Register) */}
+                {/* Ward selection (on Register) */}
                 {mode === 'register' && (
                   <div className="space-y-1 text-left">
                     <label className="block text-xs font-extrabold text-slate-800 dark:text-slate-200">
-                      {role === 'citizen' ? 'Assigned Ward' : 'Department'}
+                      Assigned Ward Zone
                     </label>
                     <div className="relative">
-                      {role === 'citizen' ? (
-                        <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                      ) : (
-                        <Building className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                      )}
+                      <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                       <select
-                        value={role === 'citizen' ? ward : department}
-                        onChange={(e) => (role === 'citizen' ? setWard(e.target.value) : setDepartment(e.target.value))}
+                        value={ward}
+                        onChange={(e) => setWard(e.target.value)}
                         className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#091e3a]"
                       >
-                        {(role === 'citizen' ? WARD_OPTIONS : DEPT_OPTIONS).map((opt) => (
+                        {WARD_OPTIONS.map((opt) => (
                           <option key={opt} value={opt}>
                             {opt}
                           </option>

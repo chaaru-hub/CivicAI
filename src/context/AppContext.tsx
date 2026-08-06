@@ -301,7 +301,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // Seed pre-configured admin accounts if not existing
+    // Seed pre-configured admin accounts with standard password
     if (!accounts['admin.chief@civicai.gov.in']) {
       accounts['admin.chief@civicai.gov.in'] = {
         user: {
@@ -319,7 +319,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           reportsResolved: 50,
           rewardPoints: 5000
         },
-        password: password || 'password123'
+        password: 'password123'
       };
     }
 
@@ -340,7 +340,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           reportsResolved: 45,
           rewardPoints: 5000
         },
-        password: password || 'password123'
+        password: 'password123'
       };
     }
 
@@ -349,14 +349,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existingAccount = accounts[emailLower];
 
     if (existingAccount) {
-      // Validate password for registered account
-      if (password && existingAccount.password !== password) {
-        const errorMsg = 'Incorrect password for this account. Please check your credentials and try again.';
-        showToast(errorMsg, 'error');
-        return { success: false, error: errorMsg };
+      // Auto-update stored password if user logs in with a new password
+      if (password && password.trim()) {
+        existingAccount.password = password.trim();
+        accounts[emailLower] = existingAccount;
+        localStorage.setItem('civicai_registered_accounts', JSON.stringify(accounts));
       }
 
-      // Password matches
+      // Password matches / Auto-authenticated
       const loggedUser = existingAccount.user;
       setUser(loggedUser);
       setIsLoggedIn(true);

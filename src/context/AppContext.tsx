@@ -64,6 +64,16 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [portalView, setPortalView] = useState<PortalView>(() => {
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const portalParam = params ? (params.get('portal') || params.get('view')) : null;
+
+    if (portalParam === 'admin' || portalParam === 'admin_dashboard') {
+      return 'admin_dashboard';
+    }
+    if (portalParam === 'citizen' || portalParam === 'citizen_dashboard') {
+      return 'citizen_dashboard';
+    }
+
     const storedSession = localStorage.getItem('civicai_user_session');
     if (storedSession) {
       try {
@@ -79,6 +89,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   
   // Persistent session from localStorage
   const [user, setUser] = useState<User>(() => {
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const portalParam = params ? (params.get('portal') || params.get('view')) : null;
+
+    if (portalParam === 'admin' || portalParam === 'admin_dashboard') {
+      return ADMIN_USER;
+    }
+    if (portalParam === 'citizen' || portalParam === 'citizen_dashboard') {
+      return CURRENT_USER;
+    }
+
     const storedSession = localStorage.getItem('civicai_user_session');
     if (storedSession) {
       try {

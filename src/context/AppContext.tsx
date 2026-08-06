@@ -15,6 +15,7 @@ import {
 } from '../types';
 import { MOCK_ISSUES, MOCK_EMERGENCY_ALERTS, MOCK_DEPARTMENTS, MOCK_LEADERBOARD, MOCK_ANNOUNCEMENTS, MOCK_NOTIFICATIONS, CURRENT_USER, ADMIN_USER, MOCK_OFFICERS } from '../mockData/initialData';
 import { DEFAULT_AVATAR_USER, DEFAULT_AVATAR_ADMIN } from '../utils/avatarUtils';
+import { pushIssuesToCloud, pullIssuesFromCloud } from '../utils/cloudSync';
 import confetti from 'canvas-confetti';
 
 interface AppContextType {
@@ -257,9 +258,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     window.addEventListener('storage', handleStorageChange);
 
+    // Live multi-device cloud sync poller (syncs across different laptops, phones, Vercel links)
+    const cloudPoller = setInterval(async () => {
+      const cloudIssues = await pullIssuesFromCloud();
+      if (cloudIssues && Array.isArray(cloudIssues) && cloudIssues.length > 0) {
+        setIssues((prev) => {
+          if (prev.length !== cloudIssues.length || JSON.stringify(prev[0]) !== JSON.stringify(cloudIssues[0])) {
+            localStorage.setItem('civicai_issues', JSON.stringify(cloudIssues));
+            return cloudIssues;
+          }
+          return prev;
+        });
+      }
+    }, 3500);
+
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('storage', handleStorageChange);
+      clearInterval(cloudPoller);
       if (channel) channel.close();
     };
   }, []);
@@ -551,6 +567,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const broadcastSync = (updatedIssues: CivicIssue[], newIssue?: CivicIssue) => {
     try {
       localStorage.setItem('civicai_issues', JSON.stringify(updatedIssues));
+      pushIssuesToCloud(updatedIssues);
       if (typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel('civicai_live_sync');
         channel.postMessage({ type: 'SYNC_ISSUES', issues: updatedIssues, newIssue });

@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { CivicIssue, IssueStatus, PriorityLevel } from '../../types';
 import { MOCK_OFFICERS } from '../../mockData/initialData';
 import { formatDateTime, getIssueProgress } from '../../utils/dateUtils';
+import { checkDuplicateLocation } from '../../utils/duplicateDetector';
 import { WorkProgressBar } from '../common/WorkProgressBar';
 import { GISMap } from '../common/GISMap';
 import {
@@ -183,6 +184,16 @@ export const ComplaintManagementTable: React.FC = () => {
                         <p className="text-[10px] text-slate-400 truncate" title={`${issue.ward} • ${issue.address}`}>
                           {issue.ward} • {issue.address}
                         </p>
+                        {(() => {
+                          const dupInfo = checkDuplicateLocation(issue, issues);
+                          if (!dupInfo.isDuplicate) return null;
+                          return (
+                            <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 bg-amber-500/15 text-amber-500 border border-amber-500/40 rounded text-[9px] font-extrabold shadow-sm animate-pulse">
+                              <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+                              <span>⚠️ CAUTION: DUPLICATE ({dupInfo.duplicateCount}x reported at location)</span>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </td>
@@ -285,6 +296,28 @@ export const ComplaintManagementTable: React.FC = () => {
                 ✕
               </button>
             </div>
+
+            {/* Caution Banner for Duplicate Complaints at Same Location */}
+            {(() => {
+              const dupInfo = checkDuplicateLocation(selectedIssue, issues);
+              if (!dupInfo.isDuplicate) return null;
+              return (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border-2 border-amber-500/30 flex items-start gap-3 text-amber-600 dark:text-amber-400 shadow-lg animate-pulse">
+                  <AlertTriangle className="w-6 h-6 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-extrabold text-xs uppercase tracking-wider flex items-center gap-2">
+                      <span>⚠️ CAUTION: DUPLICATE COMPLAINT AT SAME LOCATION</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-500 text-[10px] font-mono font-bold">
+                        {dupInfo.duplicateCount} Reports Filed
+                      </span>
+                    </p>
+                    <p className="text-xs text-amber-700 dark:text-amber-300 mt-1 leading-relaxed">
+                      {dupInfo.reason || `Multiple complaints received for the exact same ${selectedIssue.category.toUpperCase()} hazard in ${selectedIssue.ward || selectedIssue.address}.`} High priority municipal action required!
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Reporter Meta & Submission Timestamp Bar */}
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">

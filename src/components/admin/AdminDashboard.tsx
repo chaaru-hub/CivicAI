@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatDateTime, getIssueProgress } from '../../utils/dateUtils';
+import { checkDuplicateLocation } from '../../utils/duplicateDetector';
 import { WorkProgressBar } from '../common/WorkProgressBar';
 import { GISMap } from '../common/GISMap';
 import {
@@ -189,6 +190,16 @@ export const AdminDashboard: React.FC = () => {
                   </span>
                 </div>
                 <p className="font-bold text-slate-900 dark:text-white line-clamp-1">{issue.title}</p>
+                {(() => {
+                  const dupInfo = checkDuplicateLocation(issue, issues);
+                  if (!dupInfo.isDuplicate) return null;
+                  return (
+                    <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 bg-amber-500/15 text-amber-500 border border-amber-500/40 rounded text-[9px] font-extrabold shadow-sm animate-pulse">
+                      <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+                      <span>⚠️ CAUTION: DUPLICATE ({dupInfo.duplicateCount}x reported)</span>
+                    </div>
+                  );
+                })()}
                 <div className="flex items-center justify-between text-[10px] text-slate-400 mt-1">
                   <span>{issue.ward}</span>
                   <span className="flex items-center gap-1 font-medium text-slate-500 dark:text-slate-400">

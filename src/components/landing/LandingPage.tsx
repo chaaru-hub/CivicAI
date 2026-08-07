@@ -1,6 +1,4 @@
 import React from 'react';
-import { useApp } from '../../context/AppContext';
-import { ADMIN_USER } from '../../mockData/initialData';
 import { SAMPLE_IMAGES } from '../../mockData/sampleImages';
 import {
   Sparkles,
@@ -25,30 +23,6 @@ import {
 } from 'lucide-react';
 
 export const LandingPage: React.FC = () => {
-  const { isLoggedIn, triggerLogin, setPortalView, setUser, setIsLoggedIn } = useApp();
-
-  const handleReportClick = () => {
-    if (!isLoggedIn) {
-      triggerLogin('citizen_report');
-    } else {
-      setPortalView('citizen_report');
-    }
-  };
-
-  const handleDashboardClick = () => {
-    if (!isLoggedIn) {
-      triggerLogin('citizen_dashboard');
-    } else {
-      setPortalView('citizen_dashboard');
-    }
-  };
-
-  const handleAdminClick = () => {
-    setUser(ADMIN_USER);
-    setIsLoggedIn(true);
-    setPortalView('admin_dashboard');
-  };
-
   return (
     <div className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen transition-colors">
       {/* Hero Section */}
@@ -70,32 +44,6 @@ export const LandingPage: React.FC = () => {
             <p className="text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl mx-auto">
               CivicAI connects citizens and municipal corporations with computer vision hazard detection, live GIS spatial mapping, and automated field team routing.
             </p>
-
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-              <button
-                onClick={handleReportClick}
-                className="w-full sm:w-auto px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2 group transition-all"
-              >
-                <span>Report an Issue Now</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-              </button>
-
-              <button
-                onClick={handleDashboardClick}
-                className="w-full sm:w-auto px-8 py-4 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white rounded-xl font-bold text-xs border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-center gap-2 transition-all"
-              >
-                <LogIn className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>View Resident Dashboard</span>
-              </button>
-
-              <button
-                onClick={handleAdminClick}
-                className="w-full sm:w-auto px-6 py-4 bg-slate-100 dark:bg-slate-800/60 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-xl font-semibold text-xs transition-all"
-              >
-                <Building2 className="w-4 h-4 text-blue-600 dark:text-blue-400 inline mr-1.5" />
-                <span>Gov Admin Command</span>
-              </button>
-            </div>
           </div>
 
           {/* Realistic Smart City AI Vision Showcase Card */}

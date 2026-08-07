@@ -26,7 +26,8 @@ import {
   Map,
   EyeOff,
   MessageSquare,
-  Send
+  Send,
+  Trash2
 } from 'lucide-react';
 
 export const ComplaintManagementTable: React.FC = () => {

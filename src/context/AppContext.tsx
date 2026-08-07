@@ -15,7 +15,7 @@ import {
 } from '../types';
 import { MOCK_ISSUES, MOCK_EMERGENCY_ALERTS, MOCK_DEPARTMENTS, MOCK_LEADERBOARD, MOCK_ANNOUNCEMENTS, MOCK_NOTIFICATIONS, CURRENT_USER, ADMIN_USER, MOCK_OFFICERS } from '../mockData/initialData';
 import { DEFAULT_AVATAR_USER, DEFAULT_AVATAR_ADMIN } from '../utils/avatarUtils';
-import { initializeRealtimeCloudSync, broadcastNewIssueToCloud, broadcastAllIssuesToCloud } from '../utils/cloudSync';
+import { initCrossComputerSync, broadcastCrossComputerUpdate } from '../utils/cloudSync';
 import confetti from 'canvas-confetti';
 
 interface AppContextType {
@@ -38,6 +38,7 @@ interface AppContextType {
   issues: CivicIssue[];
   addIssue: (newIssue: CivicIssue) => void;
   deleteIssue: (id: string) => void;
+  clearAllIssues: () => void;
   updateIssueStatus: (id: string, newStatus: IssueStatus, commentText?: string) => void;
   updateIssueProgress: (id: string, progressPercentage: number) => void;
   assignOfficer: (issueId: string, officerId: string) => void;
@@ -231,24 +232,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     window.addEventListener('keydown', handleKeyDown);
 
-    // Initialize Supabase Realtime multi-device cloud sync across all laptops, phones, and Vercel links
-    initializeRealtimeCloudSync(
-      (newIssue) => {
-        setIssues((prev) => {
-          if (prev.some((i) => i.id === newIssue.id)) return prev;
-          const updated = [newIssue, ...prev];
-          localStorage.setItem('civicai_issues', JSON.stringify(updated));
-          return updated;
-        });
-        showToast(`🚨 REAL-TIME LIVE UPDATE: New complaint ${newIssue.id} received in ${newIssue.ward}!`, 'info');
-      },
-      (syncedIssues) => {
-        setIssues(syncedIssues);
-        localStorage.setItem('civicai_issues', JSON.stringify(syncedIssues));
-      }
-    );
-
-    // Cross-tab and window real-time broadcast channel
+    // Cross-tab and local window real-time broadcast channel
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel('civicai_live_sync');
@@ -275,10 +259,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     window.addEventListener('storage', handleStorageChange);
 
+    // Global Cross-Computer Real-Time Supabase WebSocket & Cloud Sync
+    const cleanupCrossSync = initCrossComputerSync((remoteIssues, newIssue) => {
+      setIssues((prev) => {
+        const issueMap = new Map<string, CivicIssue>();
+        prev.forEach((item) => issueMap.set(item.id, item));
+        remoteIssues.forEach((item) => issueMap.set(item.id, item));
+
+        const merged = Array.from(issueMap.values());
+        localStorage.setItem('civicai_issues', JSON.stringify(merged));
+        return merged;
+      });
+
+      if (newIssue) {
+        showToast(`🚨 LIVE COMPLAINT: Report ${newIssue.id} received from citizen in ${newIssue.ward}!`, 'info');
+      }
+    });
+
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('storage', handleStorageChange);
       if (channel) channel.close();
+      cleanupCrossSync();
     };
   }, []);
 
@@ -565,15 +567,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Profile information updated successfully!', 'success');
   };
 
-  // Broadcast helper function
+  // Broadcast helper function for local cross-tab and global cross-computer real-time sync
   const broadcastSync = (updatedIssues: CivicIssue[], newIssue?: CivicIssue) => {
     try {
       localStorage.setItem('civicai_issues', JSON.stringify(updatedIssues));
-      if (newIssue) {
-        broadcastNewIssueToCloud(newIssue, updatedIssues);
-      } else {
-        broadcastAllIssuesToCloud(updatedIssues);
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel('civicai_live_sync');
+        channel.postMessage({ type: 'SYNC_ISSUES', issues: updatedIssues, newIssue });
+        channel.close();
       }
+      // Broadcast over Supabase WebSockets & Cloud database store across computers
+      broadcastCrossComputerUpdate(updatedIssues, newIssue);
     } catch (err) {
       console.error('Error broadcasting issue update:', err);
     }
@@ -619,6 +623,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return updated;
     });
     showToast(`Complaint report ${id} permanently deleted across citizen and office portals.`, 'info');
+  };
+
+  const clearAllIssues = () => {
+    setIssues([]);
+    localStorage.removeItem('civicai_issues');
+    broadcastSync([]);
+    showToast('All complaints cleared across local and cloud database stores.', 'info');
   };
 
   const updateIssueStatus = (id: string, newStatus: IssueStatus, commentText?: string) => {
@@ -854,6 +865,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         issues,
         addIssue,
         deleteIssue,
+        clearAllIssues,
         updateIssueStatus,
         updateIssueProgress,
         assignOfficer,

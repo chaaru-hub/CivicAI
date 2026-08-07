@@ -1,87 +1,130 @@
-import { CivicIssue } from '../types';
 import { supabase } from './supabaseClient';
+import { CivicIssue } from '../types';
+
+// Cloud JSON Blob endpoint as fallback persistent storage across computers
+const CLOUD_SYNC_ENDPOINT = 'https://jsonblob.com/api/jsonBlob/019fdadf-a085-7228-836b-7b06b82902f1';
+
+let realtimeChannel: any = null;
+
+export type SyncCallback = (issues: CivicIssue[], newIssue?: CivicIssue) => void;
 
 /**
- * Universal Multi-Device Real-Time Synchronization Service
- * Uses Supabase Realtime & Cloud Broadcast to instantly send reports from System A to Admin Portal on System B.
+ * Initialize Cross-Computer Real-Time Supabase WebSocket Subscription & Cloud Sync
  */
-
-// Supabase Realtime Global Broadcast Channel
-let globalRealtimeChannel: any = null;
-
-export function initializeRealtimeCloudSync(
-  onNewIssueReceived: (issue: CivicIssue) => void,
-  onIssuesSynced: (issues: CivicIssue[]) => void
-) {
+export function initCrossComputerSync(onSyncReceived: SyncCallback): () => void {
+  // 1. Subscribe to Supabase Realtime WebSockets Channel
   try {
-    if (!globalRealtimeChannel) {
-      globalRealtimeChannel = supabase.channel('civicai_global_realtime_v2', {
-        config: {
-          broadcast: { self: true }
+    realtimeChannel = supabase.channel('civicai_cross_device_sync', {
+      config: { broadcast: { self: false } }
+    });
+
+    realtimeChannel
+      .on('broadcast', { event: 'SYNC_ISSUES' }, (payload: any) => {
+        if (payload?.payload?.issues && Array.isArray(payload.payload.issues)) {
+          console.log('⚡ Received real-time complaint update via Supabase WebSockets:', payload.payload);
+          onSyncReceived(payload.payload.issues, payload.payload.newIssue);
+        }
+      })
+      .subscribe((status: string) => {
+        if (status === 'SUBSCRIBED') {
+          console.log('✅ Connected to global cross-computer Supabase Realtime channel!');
         }
       });
-
-      globalRealtimeChannel
-        .on('broadcast', { event: 'SUBMIT_NEW_ISSUE' }, (payload: any) => {
-          if (payload.payload?.issue) {
-            onNewIssueReceived(payload.payload.issue);
-          }
-        })
-        .on('broadcast', { event: 'UPDATE_ALL_ISSUES' }, (payload: any) => {
-          if (Array.isArray(payload.payload?.issues)) {
-            onIssuesSynced(payload.payload.issues);
-          }
-        })
-        .subscribe();
-    }
   } catch (err) {
-    console.warn('Realtime channel init warning:', err);
+    console.warn('Supabase Realtime subscription error:', err);
   }
+
+  // 2. Fetch complaints from cloud database on startup
+  fetchCloudIssues().then((cloudIssues) => {
+    if (cloudIssues && cloudIssues.length > 0) {
+      onSyncReceived(cloudIssues);
+    }
+  });
+
+  // 3. Periodic Background Sync (every 10s) to fetch new complaints posted from other computers
+  const intervalId = setInterval(async () => {
+    const cloudIssues = await fetchCloudIssues();
+    if (cloudIssues && cloudIssues.length > 0) {
+      onSyncReceived(cloudIssues);
+    }
+  }, 10000);
+
+  return () => {
+    if (realtimeChannel) {
+      try {
+        supabase.removeChannel(realtimeChannel);
+      } catch (e) { }
+    }
+    clearInterval(intervalId);
+  };
 }
 
-export function broadcastNewIssueToCloud(issue: CivicIssue, allIssues: CivicIssue[]) {
+/**
+ * Fetch shared complaints array from Cloud Storage / Supabase DB
+ */
+export async function fetchCloudIssues(): Promise<CivicIssue[] | null> {
+  // Try Supabase Database table if available
   try {
-    // Save to localStorage
-    localStorage.setItem('civicai_issues', JSON.stringify(allIssues));
-
-    // 1. Broadcast via Supabase Realtime (Works globally across all devices & Vercel links)
-    if (globalRealtimeChannel) {
-      globalRealtimeChannel.send({
-        type: 'broadcast',
-        event: 'SUBMIT_NEW_ISSUE',
-        payload: { issue, issues: allIssues }
-      });
+    const { data, error } = await supabase.from('civic_issues').select('data');
+    if (!error && data && data.length > 0) {
+      return data.map((row: any) => row.data);
     }
+  } catch (e) { }
 
-    // 2. Broadcast via Local Browser Channel
-    if (typeof BroadcastChannel !== 'undefined') {
-      const bc = new BroadcastChannel('civicai_live_sync');
-      bc.postMessage({ type: 'SYNC_ISSUES', issues: allIssues, newIssue: issue });
-      bc.close();
+  // Fallback to Cloud JSON Blob store
+  try {
+    const res = await fetch(CLOUD_SYNC_ENDPOINT, {
+      headers: { 'Accept': 'application/json' }
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        return data;
+      }
     }
-  } catch (err) {
-    console.error('Error broadcasting issue:', err);
+  } catch (e) {
+    console.warn('Failed to fetch issues from cloud store:', e);
   }
+
+  return null;
 }
 
-export function broadcastAllIssuesToCloud(allIssues: CivicIssue[]) {
+/**
+ * Broadcast updates to all connected computers worldwide via Supabase WebSockets & Cloud Storage
+ */
+export async function broadcastCrossComputerUpdate(allIssues: CivicIssue[], newIssue?: CivicIssue) {
+  // A. Broadcast over Supabase WebSockets (Instant <100ms sync across devices)
   try {
-    localStorage.setItem('civicai_issues', JSON.stringify(allIssues));
-
-    if (globalRealtimeChannel) {
-      globalRealtimeChannel.send({
+    if (realtimeChannel) {
+      realtimeChannel.send({
         type: 'broadcast',
-        event: 'UPDATE_ALL_ISSUES',
-        payload: { issues: allIssues }
+        event: 'SYNC_ISSUES',
+        payload: { issues: allIssues, newIssue }
       });
     }
-
-    if (typeof BroadcastChannel !== 'undefined') {
-      const bc = new BroadcastChannel('civicai_live_sync');
-      bc.postMessage({ type: 'SYNC_ISSUES', issues: allIssues });
-      bc.close();
-    }
   } catch (err) {
-    console.error('Error broadcasting all issues:', err);
+    console.warn('Supabase Realtime broadcast error:', err);
+  }
+
+  // B. Upsert into Supabase DB table `civic_issues` if available
+  try {
+    if (newIssue) {
+      await supabase.from('civic_issues').upsert({
+        id: newIssue.id,
+        data: newIssue,
+        created_at: new Date().toISOString()
+      });
+    }
+  } catch (e) { }
+
+  // C. Save full issues array to Cloud Storage for persistent multi-device access
+  try {
+    await fetch(CLOUD_SYNC_ENDPOINT, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(allIssues)
+    });
+  } catch (err) {
+    console.warn('Failed to update cloud store:', err);
   }
 }

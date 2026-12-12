@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { IssueCategory, SeverityLevel, PriorityLevel, CivicIssue } from '../../types';
-import { analyzeIssueImage } from '../../utils/aiSimulator';
+import { IssueCategory, SeverityLevel, PriorityLevel, CivicIssue, AIDetectionResult } from '../../types';
+import { analyzeIssueImage, AI_CONFIDENCE_THRESHOLD, ModelUnavailableError } from '../../utils/aiSimulator';
 import { DEFAULT_AVATAR_ANONYMOUS } from '../../utils/avatarUtils';
 import { scanImageForLocationTag, ImageLocationTagResult } from '../../utils/locationScanner';
 import {
@@ -61,55 +61,94 @@ export const ReportIssueForm: React.FC = () => {
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
 
-  // Run Smart Auto-Detection & Location Tag Scan on Uploaded Photo
+  // AI classification result for the current photo
+  // 'confident'  -> model is at least AI_CONFIDENCE_THRESHOLD% sure, form auto-filled
+  // 'low_confidence' / 'unavailable' -> citizen must choose the category manually
+  const [aiResult, setAiResult] = useState<AIDetectionResult | null>(null);
+  const [aiStatus, setAiStatus] = useState<'idle' | 'confident' | 'low_confidence' | 'unavailable'>('idle');
+  const [aiErrorMessage, setAiErrorMessage] = useState<string>('');
+  const needsManualCategory = aiStatus === 'low_confidence' || aiStatus === 'unavailable';
+
+  // Each new photo gets a number, so a slow result from an older photo cannot overwrite a newer one
+  const analysisRunRef = useRef(0);
+
+  const resetDetectedFields = () => {
+    setLocationTagResult(null);
+    setAiResult(null);
+    setAiStatus('idle');
+    setAiErrorMessage('');
+    setCategory('');
+    setSeverity('');
+    setDepartment('');
+    setTitle('');
+    setDescription('');
+    setAddress(''); // filled again from the new photo's GPS
+  };
+
+  // Check the photo's GPS location, then classify it with the AI model
   const runSmartAutoDetect = async (
     dataUrl: string,
     fileObj?: File,
     isCameraSnap: boolean = false,
     liveCoords?: { latitude: number; longitude: number }
   ) => {
-    setIsAnalyzing(true);
-    setIsScanningLocation(true);
+    const runId = ++analysisRunRef.current;
+    resetDetectedFields();
     setSelectedImage(dataUrl);
+    setIsScanningLocation(true);
 
+    // 1. Location check: photos without real GPS coordinates are blocked
+    const locResult = await scanImageForLocationTag(dataUrl, fileObj, isCameraSnap, liveCoords);
+    if (runId !== analysisRunRef.current) return;
+    setLocationTagResult(locResult);
+    setIsScanningLocation(false);
+
+    if (!locResult.hasLocationTag) {
+      showToast(`🚫 ${locResult.errorMessage || 'Photo has no GPS location.'}`, 'error');
+      return; // no need to classify a photo that cannot be submitted
+    }
+    if (locResult.formattedAddress) {
+      setAddress(locResult.formattedAddress);
+    }
+
+    // 2. Classify the photo with the Teachable Machine model
+    setIsAnalyzing(true);
     try {
-      // 1. Scan image EXIF data for location tags
-      const locResult = await scanImageForLocationTag(dataUrl, fileObj, isCameraSnap, liveCoords);
-      setLocationTagResult(locResult);
+      const result = await analyzeIssueImage(dataUrl);
+      if (runId !== analysisRunRef.current) return;
+      setAiResult(result);
 
-      if (locResult.hasLocationTag) {
-        if (locResult.formattedAddress) {
-          setAddress(locResult.formattedAddress);
-        }
-        showToast(`📍 AI Location Tag Verified: Lat ${locResult.latitude}, Lng ${locResult.longitude}`, 'success');
+      if (result.confidenceScore >= AI_CONFIDENCE_THRESHOLD) {
+        setAiStatus('confident');
+        setCategory(result.category);
+        setSeverity(result.severity);
+        setDepartment(result.suggestedDepartment);
+        setTitle(result.detectedIssue);
+        setDescription(result.summary);
+        showToast(`✨ AI detected: ${result.detectedIssue} (${result.confidenceScore}% confidence)`, 'success');
       } else {
-        showToast(`🚫 Upload Blocked: Photo lacks embedded GPS EXIF location tags.`, 'error');
-      }
-
-      // 2. Analyze image with pixel computer vision classifier
-      const result = await analyzeIssueImage(dataUrl, undefined, fileObj?.name);
-
-      // Auto-fill form boxes based on the uploaded photo!
-      setCategory(result.category);
-      setSeverity(result.severity);
-      setDepartment(result.suggestedDepartment);
-      setTitle(result.detectedIssue);
-      setDescription(result.summary);
-
-      if (locResult.hasLocationTag) {
-        showToast(`✨ Auto-detected: ${result.detectedIssue}! Form fields updated.`, 'success');
+        setAiStatus('low_confidence');
+        showToast(`AI is only ${result.confidenceScore}% sure. Please choose the issue category.`, 'warning');
       }
     } catch (err) {
-      console.error('Detection error:', err);
+      if (runId !== analysisRunRef.current) return;
+      console.error('AI classification error:', err);
+      setAiStatus('unavailable');
+      setAiErrorMessage(
+        err instanceof ModelUnavailableError ? err.message : 'The AI could not analyse this photo.'
+      );
+      showToast('AI auto-detect is unavailable. Please choose the issue category.', 'warning');
     } finally {
-      setIsAnalyzing(false);
-      setIsScanningLocation(false);
+      if (runId === analysisRunRef.current) setIsAnalyzing(false);
     }
   };
 
   // Handle category change manually if user chooses to override
   const handleCategoryChange = (newCat: IssueCategory) => {
     setCategory(newCat);
+    if (aiStatus === 'low_confidence' || aiStatus === 'unavailable') {
+      setDescription((prev) => prev || `${CATEGORY_OPTIONS.find((c) => c.id === newCat)?.label || 'Civic issue'} reported by a citizen.`);
+    }
     const catObj = CATEGORY_OPTIONS.find((c) => c.id === newCat);
     if (catObj) {
       setDepartment(catObj.department);
@@ -182,7 +221,9 @@ export const ReportIssueForm: React.FC = () => {
         const capturedDataUrl = canvas.toDataURL('image/jpeg', 0.9);
         stopCamera();
 
+        // Real device GPS only. If it fails, no coordinates are passed and the photo is blocked.
         if ('geolocation' in navigator) {
+          showToast('Getting your GPS location...', 'info');
           navigator.geolocation.getCurrentPosition(
             (pos) => {
               runSmartAutoDetect(capturedDataUrl, undefined, true, {
@@ -191,17 +232,12 @@ export const ReportIssueForm: React.FC = () => {
               });
             },
             () => {
-              runSmartAutoDetect(capturedDataUrl, undefined, true, {
-                latitude: 13.0850,
-                longitude: 80.2100
-              });
-            }
+              runSmartAutoDetect(capturedDataUrl, undefined, true);
+            },
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
           );
         } else {
-          runSmartAutoDetect(capturedDataUrl, undefined, true, {
-            latitude: 13.0850,
-            longitude: 80.2100
-          });
+          runSmartAutoDetect(capturedDataUrl, undefined, true);
         }
       }
     }
@@ -214,7 +250,7 @@ export const ReportIssueForm: React.FC = () => {
       navigator.geolocation.getCurrentPosition(
         (position) => {
           const { latitude, longitude } = position.coords;
-          setAddress(`Lat: ${latitude.toFixed(4)}, Lng: ${longitude.toFixed(4)} - Anna Nagar East`);
+          setAddress(`Lat: ${latitude.toFixed(5)}, Lng: ${longitude.toFixed(5)}`);
           showToast('Location updated from device GPS!', 'success');
         },
         () => {
@@ -232,14 +268,24 @@ export const ReportIssueForm: React.FC = () => {
       return;
     }
 
-    if (!locationTagResult || !locationTagResult.hasLocationTag) {
-      showToast('⛔ Upload Blocked: Photo must contain embedded GPS EXIF location tags!', 'error');
+    if (
+      !locationTagResult?.hasLocationTag ||
+      locationTagResult.latitude === undefined ||
+      locationTagResult.longitude === undefined
+    ) {
+      showToast('⛔ Upload Blocked: Photo must contain real GPS location data!', 'error');
       return;
     }
 
-    const finalCategory: IssueCategory = category || 'pothole';
-    const finalSeverity: SeverityLevel = severity || 'medium';
-    const finalDept = department || 'Roads & Infrastructure';
+    if (!category) {
+      showToast('Please choose the issue category before submitting.', 'warning');
+      return;
+    }
+
+    const finalCategory: IssueCategory = category;
+    const finalSeverity: SeverityLevel =
+      severity || CATEGORY_OPTIONS.find((c) => c.id === finalCategory)?.defaultSeverity || 'medium';
+    const finalDept = department || CATEGORY_OPTIONS.find((c) => c.id === finalCategory)?.department || '';
 
     let priority: PriorityLevel = 'P3';
     if (finalSeverity === 'critical') priority = 'P1';
@@ -263,9 +309,12 @@ export const ReportIssueForm: React.FC = () => {
       department: finalDept,
       ward: user.ward || 'Ward 82 - Anna Nagar',
       address,
-      lat: 13.0850 + (Math.random() - 0.5) * 0.02,
-      lng: 80.2100 + (Math.random() - 0.5) * 0.02,
+      // Real coordinates from the photo's EXIF GPS or the device GPS (never random)
+      lat: locationTagResult.latitude,
+      lng: locationTagResult.longitude,
       photoUrl: selectedImage,
+      // What the AI model predicted, with its real confidence (kept even if the citizen changed the category)
+      aiDetection: aiResult ?? undefined,
       citizenId: user.id,
       citizenName: finalCitizenName,
       citizenAvatar: finalCitizenAvatar,
@@ -393,26 +442,24 @@ export const ReportIssueForm: React.FC = () => {
                 <div className="absolute inset-0 bg-blue-950/40 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2">
                   <Sparkles className="w-6 h-6 text-teal-400 animate-spin" />
                   <span className="px-3 py-1 bg-slate-950/90 text-teal-400 font-bold text-xs rounded-full border border-teal-500/40">
-                    Auto-Detecting Hazard & Auto-Filling Form...
+                    {isScanningLocation ? 'Checking photo GPS location...' : 'AI model analysing photo...'}
                   </span>
                 </div>
-              ) : (
+              ) : aiStatus === 'confident' ? (
                 <div className="absolute top-3 right-3 px-3 py-1 bg-slate-950/80 backdrop-blur-md text-emerald-400 text-xs font-bold rounded-xl border border-emerald-500/30 flex items-center gap-1.5 shadow-md">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Photo & Details Detected</span>
                 </div>
-              )}
+              ) : null}
 
               <button
                 type="button"
                 onClick={() => {
+                  analysisRunRef.current++; // ignore any result still in progress
                   setSelectedImage('');
-                  setLocationTagResult(null);
-                  setCategory('');
-                  setSeverity('');
-                  setDepartment('');
-                  setTitle('');
-                  setDescription('');
+                  setIsAnalyzing(false);
+                  setIsScanningLocation(false);
+                  resetDetectedFields();
                 }}
                 className="absolute bottom-3 right-3 px-3 py-1.5 bg-red-600/90 hover:bg-red-600 text-white text-xs font-bold rounded-xl shadow-lg flex items-center gap-1 opacity-90 transition-opacity"
               >
@@ -433,7 +480,7 @@ export const ReportIssueForm: React.FC = () => {
                   Upload Location-Tagged Photo
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs">
-                  Upload a photo with embedded GPS location tags (EXIF). The AI will scan for location tags and auto-fill issue details!
+                  Upload a photo taken with location turned on (GPS in EXIF), or use the camera. The AI model will identify the issue and fill in the form.
                 </p>
               </div>
             </div>
@@ -451,7 +498,7 @@ export const ReportIssueForm: React.FC = () => {
                   {locationTagResult.hasLocationTag ? (
                     <>
                       <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                      <span>📍 AI EXIF Location Tag Verified</span>
+                      <span>📍 GPS Location Verified</span>
                     </>
                   ) : (
                     <>
@@ -472,38 +519,66 @@ export const ReportIssueForm: React.FC = () => {
               {locationTagResult.hasLocationTag ? (
                 <div className="text-[11px] leading-relaxed space-y-1">
                   <p className="font-semibold">
-                    Embedded GPS Coordinates: <strong>Lat {locationTagResult.latitude}, Lng {locationTagResult.longitude}</strong>
+                    GPS Coordinates: <strong>Lat {locationTagResult.latitude?.toFixed(5)}, Lng {locationTagResult.longitude?.toFixed(5)}</strong>
                   </p>
                   <p className="text-slate-500 dark:text-slate-400 text-[10px]">
-                    Source: {locationTagResult.locationSource === 'live_camera_gps' ? 'Live Camera Geotag' : 'Image EXIF Metadata'}
+                    Source: {locationTagResult.locationSource === 'live_camera_gps' ? 'Live device GPS (camera snap)' : 'Photo EXIF GPS metadata'}
                   </p>
                 </div>
               ) : (
-                <div className="text-[11px] leading-relaxed space-y-2">
-                  <p>
-                    The uploaded photo does not contain embedded GPS location tags (EXIF data). Only location-verified photos are allowed to prevent spam or fake reports.
+                <div className="text-[11px] leading-relaxed space-y-1">
+                  <p>{locationTagResult.errorMessage}</p>
+                  <p className="text-[10px] opacity-80">
+                    Only photos with real GPS coordinates are accepted, to prevent fake or spam reports.
                   </p>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLocationTagResult({
-                          hasLocationTag: true,
-                          latitude: 13.0850,
-                          longitude: 80.2100,
-                          formattedAddress: 'Lat: 13.0850, Lng: 80.2100 - Anna Nagar East (EXIF Geotag Verified)',
-                          locationSource: 'simulated_exif'
-                        });
-                        setAddress('Lat: 13.0850, Lng: 80.2100 - Anna Nagar East (EXIF Geotag Verified)');
-                        showToast('Simulated EXIF Location Tag attached for testing!', 'info');
-                      }}
-                      className="px-3 py-1.5 bg-rose-600 text-white rounded-lg font-bold text-[10px] hover:bg-rose-500 shadow-sm"
-                    >
-                      + Attach EXIF Geotag Tag for Testing
-                    </button>
-                  </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* AI Classification Result Card */}
+          {selectedImage && aiStatus !== 'idle' && !isAnalyzing && (
+            <div className={`p-4 rounded-2xl border text-xs space-y-2 ${
+              aiStatus === 'confident'
+                ? 'bg-blue-500/10 border-blue-500/40 text-blue-900 dark:text-blue-200'
+                : 'bg-amber-500/10 border-amber-500/40 text-amber-900 dark:text-amber-200'
+            }`}>
+              <div className="flex items-center gap-2 font-bold">
+                {aiStatus === 'confident' ? (
+                  <Sparkles className="w-4 h-4 text-blue-500 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                )}
+                <span>
+                  {aiStatus === 'confident' && 'AI Image Model Result'}
+                  {aiStatus === 'low_confidence' && 'AI is not sure: please choose the category'}
+                  {aiStatus === 'unavailable' && 'AI unavailable: please choose the category'}
+                </span>
+              </div>
+
+              {aiResult && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span>
+                      {aiStatus === 'confident' ? 'Detected' : 'Best guess'}: <strong>{aiResult.detectedIssue}</strong>
+                    </span>
+                    <span className="font-extrabold">{aiResult.confidenceScore}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${aiStatus === 'confident' ? 'bg-blue-500' : 'bg-amber-500'}`}
+                      style={{ width: `${Math.min(100, aiResult.confidenceScore)}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] opacity-80">
+                    {aiStatus === 'confident'
+                      ? `Confidence is at least ${AI_CONFIDENCE_THRESHOLD}%, so the form was filled in automatically. You can still change it.`
+                      : `Confidence is below ${AI_CONFIDENCE_THRESHOLD}%, so nothing was auto-filled. Select the correct category in the form.`}
+                  </p>
+                </div>
+              )}
+
+              {aiStatus === 'unavailable' && <p className="text-[11px]">{aiErrorMessage}</p>}
             </div>
           )}
         </div>
@@ -515,11 +590,19 @@ export const ReportIssueForm: React.FC = () => {
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
               <span>Select Issue Category <span className="text-red-500">*</span></span>
               {isAnalyzing && <span className="text-[10px] text-teal-400 animate-pulse font-bold">Auto-detecting...</span>}
+              {!isAnalyzing && needsManualCategory && !category && (
+                <span className="text-[10px] text-amber-500 font-bold">Please choose manually</span>
+              )}
             </label>
             <select
               value={category}
+              required
               onChange={(e) => handleCategoryChange(e.target.value as IssueCategory)}
-              className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+              className={`w-full px-4 py-3 rounded-xl border bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ${
+                needsManualCategory && !category
+                  ? 'border-amber-500 ring-2 ring-amber-500/40'
+                  : 'border-slate-200 dark:border-slate-800'
+              }`}
             >
               <option value="" disabled>-- Select Issue Category (or upload photo for AI auto-fill) --</option>
               {CATEGORY_OPTIONS.map((opt) => (
@@ -653,9 +736,9 @@ export const ReportIssueForm: React.FC = () => {
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={isAnalyzing || isScanningLocation || !selectedImage || !locationTagResult?.hasLocationTag}
+            disabled={isAnalyzing || isScanningLocation || !selectedImage || !locationTagResult?.hasLocationTag || !category}
             className={`w-full py-4 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
-              !selectedImage || !locationTagResult?.hasLocationTag
+              !selectedImage || !locationTagResult?.hasLocationTag || !category
                 ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed border border-slate-300 dark:border-slate-700'
                 : 'bg-gradient-to-r from-blue-600 to-teal-500 hover:from-blue-500 hover:to-teal-400 text-white shadow-xl shadow-blue-500/20'
             }`}
@@ -665,7 +748,11 @@ export const ReportIssueForm: React.FC = () => {
               {!selectedImage
                 ? 'Upload Location-Tagged Photo First'
                 : !locationTagResult?.hasLocationTag
-                ? '🚫 Blocked: No Location Tag in Photo'
+                ? '🚫 Blocked: No GPS Location in Photo'
+                : isAnalyzing
+                ? 'AI is analysing the photo...'
+                : !category
+                ? 'Choose the Issue Category First'
                 : 'Submit Complaint to Smart City Registry'}
             </span>
           </button>

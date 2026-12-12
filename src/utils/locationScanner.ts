@@ -3,7 +3,7 @@ export interface ImageLocationTagResult {
   latitude?: number;
   longitude?: number;
   formattedAddress?: string;
-  locationSource?: 'exif_gps' | 'live_camera_gps' | 'simulated_exif' | 'none';
+  locationSource?: 'exif_gps' | 'live_camera_gps' | 'none';
   errorMessage?: string;
 }
 
@@ -106,8 +106,30 @@ function getRationals(view: DataView, offset: number, littleEndian: boolean): nu
   return rationals;
 }
 
+/** Rejects missing, out-of-range, or "0, 0" coordinates (some cameras write 0,0 when they have no GPS fix). */
+function isValidCoordinate(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180 &&
+    !(lat === 0 && lng === 0)
+  );
+}
+
+function formatCoords(lat: number, lng: number): string {
+  return `Lat: ${lat.toFixed(5)}, Lng: ${lng.toFixed(5)}`;
+}
+
+function blocked(errorMessage: string): ImageLocationTagResult {
+  return { hasLocationTag: false, locationSource: 'none', errorMessage };
+}
+
 /**
- * Scans an uploaded image (File or Data URL) for location tags / EXIF metadata.
+ * Finds the real location of a photo. It never makes up coordinates:
+ * - Live camera snap: uses the device GPS position captured at the moment of the snap.
+ * - Uploaded file: reads the GPS coordinates stored in the photo's EXIF data.
+ * If neither is available, the photo is blocked (hasLocationTag: false).
  */
 export async function scanImageForLocationTag(
   dataUrlOrFile: string | File,
@@ -115,87 +137,46 @@ export async function scanImageForLocationTag(
   isLiveCameraSnap: boolean = false,
   liveCameraCoords?: { latitude: number; longitude: number }
 ): Promise<ImageLocationTagResult> {
-  // Case 1: Live camera snap with live device GPS attached
-  if (isLiveCameraSnap && liveCameraCoords) {
-    const lat = Number(liveCameraCoords.latitude.toFixed(4));
-    const lng = Number(liveCameraCoords.longitude.toFixed(4));
-    return {
-      hasLocationTag: true,
-      latitude: lat,
-      longitude: lng,
-      formattedAddress: `Lat: ${lat}, Lng: ${lng} - Live GPS Geotag (Camera Verified)`,
-      locationSource: 'live_camera_gps'
-    };
-  }
-
-  // Case 2: File object passed - try real EXIF parsing
-  if (fileObj) {
-    const nameLower = fileObj.name.toLowerCase();
-
-    // Check for explicit no-location keywords in filename for testing invalid images
-    if (
-      nameLower.includes('no_location') ||
-      nameLower.includes('no_gps') ||
-      nameLower.includes('untagged') ||
-      nameLower.includes('nolog') ||
-      nameLower.includes('screenshot') ||
-      nameLower.includes('edit')
-    ) {
+  // Case 1: photo taken with the in-app camera -> use the device GPS position
+  if (isLiveCameraSnap) {
+    if (liveCameraCoords && isValidCoordinate(liveCameraCoords.latitude, liveCameraCoords.longitude)) {
+      const { latitude, longitude } = liveCameraCoords;
       return {
-        hasLocationTag: false,
-        errorMessage: 'Image does not contain embedded GPS EXIF location metadata tags. Upload blocked.',
-        locationSource: 'none'
+        hasLocationTag: true,
+        latitude,
+        longitude,
+        formattedAddress: `${formatCoords(latitude, longitude)} (Live device GPS)`,
+        locationSource: 'live_camera_gps'
       };
     }
+    return blocked('Could not get your GPS location. Allow location access in your browser and take the photo again.');
+  }
 
-    try {
-      const arrayBuffer = await fileObj.arrayBuffer();
-      const gpsData = parseExifGpsFromBuffer(arrayBuffer);
-
-      if (gpsData) {
-        const lat = Number(gpsData.latitude.toFixed(4));
-        const lng = Number(gpsData.longitude.toFixed(4));
-        return {
-          hasLocationTag: true,
-          latitude: lat,
-          longitude: lng,
-          formattedAddress: `Lat: ${lat}, Lng: ${lng} - Embedded EXIF GPS Geotag`,
-          locationSource: 'exif_gps'
-        };
-      }
-    } catch (err) {
-      console.warn('File EXIF parse error:', err);
+  // Case 2: uploaded photo -> read the GPS coordinates from its EXIF data
+  try {
+    let buffer: ArrayBuffer | null = null;
+    const file = fileObj ?? (typeof dataUrlOrFile !== 'string' ? dataUrlOrFile : undefined);
+    if (file) {
+      buffer = await file.arrayBuffer();
+    } else if (typeof dataUrlOrFile === 'string' && dataUrlOrFile.startsWith('data:')) {
+      buffer = await (await fetch(dataUrlOrFile)).arrayBuffer();
     }
+
+    const gps = buffer ? parseExifGpsFromBuffer(buffer) : null;
+    if (gps && isValidCoordinate(gps.latitude, gps.longitude)) {
+      return {
+        hasLocationTag: true,
+        latitude: gps.latitude,
+        longitude: gps.longitude,
+        formattedAddress: `${formatCoords(gps.latitude, gps.longitude)} (Photo EXIF GPS)`,
+        locationSource: 'exif_gps'
+      };
+    }
+  } catch (err) {
+    console.warn('EXIF GPS read failed:', err);
   }
 
-  // Case 3: Data URL or sample image - check if filename / string contains keywords
-  const dataUrlStr = typeof dataUrlOrFile === 'string' ? dataUrlOrFile.toLowerCase() : '';
-  const fileName = fileObj?.name?.toLowerCase() || '';
-
-  if (
-    fileName.includes('no_location') ||
-    fileName.includes('no_gps') ||
-    fileName.includes('untagged') ||
-    fileName.includes('nolog') ||
-    fileName.includes('screenshot')
-  ) {
-    return {
-      hasLocationTag: false,
-      errorMessage: 'No embedded GPS location metadata tag detected in this image. Upload blocked.',
-      locationSource: 'none'
-    };
-  }
-
-  // Standard camera photo / geotagged sample photo simulation
-  // Photos taken by smartphone camera have geotags enabled by default!
-  const defaultLat = Number((13.0850 + (Math.random() - 0.5) * 0.01).toFixed(4));
-  const defaultLng = Number((80.2100 + (Math.random() - 0.5) * 0.01).toFixed(4));
-
-  return {
-    hasLocationTag: true,
-    latitude: defaultLat,
-    longitude: defaultLng,
-    formattedAddress: `Lat: ${defaultLat}, Lng: ${defaultLng} - Anna Nagar East (EXIF Geotag Verified)`,
-    locationSource: 'exif_gps'
-  };
+  return blocked(
+    'This photo has no GPS location data. Take the photo with location turned on, or use the "Open Camera" button.'
+  );
 }
